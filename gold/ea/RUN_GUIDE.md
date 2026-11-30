@@ -308,3 +308,81 @@ Replace the file, F7, re-attach to XAUUSD.s M1. New defaults: `InpBreakEvenGBP 0
 `RISK-FREE: stop to X, peak was +Y pt = +Z GBP` and `TRAIL armed at X` per trade. If you
 see stop-modify rejections, raise `InpTrailMinUSD` to 0.20–0.30 (measured cost of a 0.30
 floor: 0.046 pt/trade).
+
+---
+
+# v1.50 — from your ticket history. One of your two calls was right.
+
+## What your 48 tickets actually say
+
+| | |
+|---|---|
+| trades read | 48 |
+| exited **exactly at their stop level** | 42 (88%) |
+| **of the 18 losers, exited at stop** | **17 (94%)** ← your point, confirmed |
+| closed at exactly break-even (£0.00) | 11 (23%) ← the 50p rule IS firing |
+| average loss | **3.63 pt** |
+| average win | **1.23 pt** |
+| net over the 48 | **−£33.06** (−£0.689/trade) |
+
+You were risking **2.9× what you were making**. I caused that by pairing a 0.10 ATR
+trail with a 1.5 ATR stop — a winner got cut at ~1.2 pt while a loser was allowed to
+run 3.4 pt.
+
+## Call 1: "we're not getting to break-even fast enough" — RIGHT
+
+Measured at ATR ≥ 2.0, GBP/day: break-even **off 7.50 | 0.10 ATR 8.23 | 0.05 ATR 9.11 |
+0.03 ATR 9.52.** Faster is better, monotonically. Changed to **0.05 ATR**. 0.03 is
+better again but puts the stop inside the spread, which the broker will refuse, so 0.05
+is where it stops being free.
+
+## Call 2: "losses should be cut, not left to run to SL" — WRONG, and here's the proof
+
+I tightened the stop and measured every step. It got worse every time:
+
+| hard stop | all 2024–26 | ATR ≥ 2.0 | loss rate | avg loss |
+|---|---|---|---|---|
+| 0.25 ATR | −0.317 | −0.327 | 84.6% | −0.91 |
+| 0.50 ATR | −0.292 | −0.133 | 59.2% | −1.66 |
+| 1.50 ATR (what you ran) | −0.054 | +0.426 | 25.1% | −3.33 |
+| **2.50 ATR** | **−0.018** | **+0.433** | 22.3% | −3.79 |
+
+A tight stop does exactly what you'd expect to the average loss — it shrinks it from
+−3.33 to −0.91. And it still loses more money, because the **loss rate explodes from 25%
+to 85%**. Here is why:
+
+| trade goes against you by | share | then ends at | % that get back to profit |
+|---|---|---|---|
+| 0.25–0.50 ATR | 13.5% | +1.132 | **100%** |
+| 0.50–0.75 ATR | 15.8% | +0.660 | **100%** |
+| 0.75–1.00 ATR | 13.7% | +0.460 | **100%** |
+| 1.00–1.50 ATR | 18.4% | +0.347 | **99%** |
+| over 1.50 ATR | 34.8% | −1.363 | 50% |
+
+**A trade that goes a full ATR against you comes back to profit 99 times out of 100.**
+Cutting it early isn't cutting a loss, it's cutting a winner that hadn't got going yet.
+The stop was already sitting almost exactly where recovery stops being near-certain.
+
+So the stop goes the other way: **1.5 → 2.5 ATR.** And because the $8 cap already binds,
+this does **not** make your worst trade bigger — it is −£6.21 either way — while your
+worst losing *run* improves from −£84.93 to −£69.12.
+
+## And the part no setting can fix
+**Of your losers, 51% never showed a single point of profit** (67% across the full
+period). Break-even cannot protect a trade that was never in profit, and nothing else
+can either without also killing the 99%-recovery trades. The panel now prints this
+count live, so you can see the ceiling rather than take my word for it.
+
+## Where v1.50 lands
+
+| | all 2024–2026 | ATR ≥ 2.0 (your regime) |
+|---|---|---|
+| v1.40 (what you ran) | −0.063 pt (−£5.01/day) | +0.368 pt (+£7.22/day) |
+| **v1.50** | **−0.001 pt (−£0.06/day)** | **+0.472 pt (+£9.27/day)** |
+
+Coin flip still gets most of it (+0.025 / +0.045 edge to the signal), so this remains an
+exit-rule result, not an indicator result. But the full-period figure is now level for
+the first time in the project.
+
+## Changes
+`InpStopAtrMult 1.5 → 2.5`, `InpBreakEvenAtr 0.10 → 0.05`. Nothing else moved.

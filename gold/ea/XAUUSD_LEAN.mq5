@@ -73,8 +73,8 @@
 //|      is fitted in Signal_Compute().                               |
 //+------------------------------------------------------------------+
 #property copyright "personal"
-#property version   "1.40"
-#define EA_BUILD "LEAN v1.40"
+#property version   "1.50"
+#define EA_BUILD "LEAN v1.50"
 
 #include <Trade/Trade.mqh>
 CTrade  trade;
@@ -100,7 +100,18 @@ input double InpMaxSpreadUSD        = 1.00;       // refuse a NEW entry above th
 input double InpMaxDailyLoss        = 10.0;       // halt new entries for the day past this. 0=off
 input bool   InpCloseAllOnHalt      = false;      // false = let open trades finish on their stop
 input double InpMarginFloorPct      = 40.0;       // keep this % of equity as free margin. 0=off
-input double InpStopAtrMult         = 1.5;        // stop distance = this x ATR(InpStAtrLen)
+input double InpStopAtrMult         = 2.5;        // stop distance = this x ATR(InpStAtrLen).
+                                                  // WIDENED from 1.5 in v1.50, on his ticket data.
+                                                  // Counter-intuitive but measured: a trade that
+                                                  // goes 1.0-1.5 ATR against you comes back to
+                                                  // profit 99% of the time. Only past 1.5 ATR does
+                                                  // that collapse, to 50%. A tight stop is a tax on
+                                                  // trades that were coming back, and tightening it
+                                                  // was worse at every single step:
+                                                  //   0.25 ATR -0.317 | 1.5 -0.054 | 2.5 -0.018
+                                                  // The $8 cap below means this does NOT widen the
+                                                  // worst single trade (-6.21 GBP either way), and
+                                                  // the worst LOSING RUN improves, -84.93 -> -69.12.
 input double InpStopMinUSD          = 1.00;       // floor, in dollars of gold
 input double InpStopMaxUSD          = 8.00;       // ceiling, in dollars of gold
 input double InpMoneyPerPtPerLot    = 0.0;        // account currency per 1.00 gold move per 1.00
@@ -124,12 +135,18 @@ input double InpBreakEvenGBP        = 0.50;       // OWNER'S RULE: once floating
                                                   // fires EARLIER than 50p, so that is what you will
                                                   // usually see. Set InpBreakEvenAtr = 0 to get
                                                   // exactly 50p and nothing sooner. 0 = off.
-input double InpBreakEvenAtr        = 0.10;       // ...or once PEAK profit reaches this x ATR, move the
+input double InpBreakEvenAtr        = 0.05;       // ...or once PEAK profit reaches this x ATR, move the
                                                   // stop to the FILL PRICE. True break-even: caps
                                                   // the loss, leaves the upside wide open. That is
                                                   // why it beats a target, which also amputates
                                                   // the 6.7% of trades that carry everything.
-                                                  // MEASURED 0.10 best of 0.05-1.00. 0 = off.
+                                                  // TIGHTENED from 0.10 in v1.50: he said we were
+                                                  // not going risk-free fast enough and he was
+                                                  // right. Measured (ATR>=2, GBP/day):
+                                                  //   off 7.50 | 0.10 ATR 8.23 | 0.05 ATR 9.11 |
+                                                  //   0.03 ATR 9.52. 0.03 is slightly better again
+                                                  // but puts the stop inside the spread, so 0.05 is
+                                                  // where it stops being free. 0 = off.
 input double InpBreakEvenCushUSD    = 0.0;        // extra dollars ABOVE break-even to park the stop.
                                                   // 0 = the fill price itself, which is exactly
                                                   // flat. v1.20 wrongly added a spread here: a long
@@ -268,6 +285,10 @@ double g_slipSum = 0.0; int g_slipN = 0; double g_slipWorst = 0.0;
 #define NBUK 6
 int    g_buk[NBUK];            // loss | flat | <1 | 1-3 | 3-6 | 6+
 double g_bukSum[NBUK];
+// Why a loser could not be cut. A trade that never showed ONE point of profit cannot be
+// protected by break-even -- there is nothing to protect. Measured: 51% of losers in this
+// volatility are in that class, so this is the honest ceiling on "cut losses faster".
+int    g_lossNeverUp = 0, g_lossWasUp = 0;
 void Bucket(double gbp)
 {
    int b;
@@ -925,6 +946,7 @@ void BookClose(ulong posId)
       }
    }
    Bucket(cash);
+   if(cash < -0.02) { if(peak <= 0.001) g_lossNeverUp++; else g_lossWasUp++; }
 
    g_dayPts += pts;   g_totPts += pts;   g_totTrades++;
    if(havePeak) { g_dayOffered += peak; g_totOffered += peak; }
@@ -961,7 +983,7 @@ void BookClose(ulong posId)
 }
 
 //==================== PANEL ========================================
-#define PLINES 23
+#define PLINES 25
 void Panel()
 {
    if(!InpPanel) return;
@@ -1028,6 +1050,9 @@ void Panel()
       for(int bi=0; bi<NBUK; bi++)
          row += StringFormat("%s%3.0f%%  ", nmz[bi], 100.0*g_buk[bi]/bTot);
       L[k++] = row;
+      if(g_lossNeverUp+g_lossWasUp > 0)
+         L[k++] = StringFormat("  of %d losers, %d NEVER went green (break-even cannot help those)",
+                               g_lossNeverUp+g_lossWasUp, g_lossNeverUp);
       L[k++] = StringFormat("  avg when it loses %+.2f %s | avg of the 3+ runners %+.2f %s",
                             g_buk[0]>0 ? g_bukSum[0]/g_buk[0] : 0.0, Ccy(),
                             (g_buk[4]+g_buk[5])>0 ? (g_bukSum[4]+g_bukSum[5])/(g_buk[4]+g_buk[5]) : 0.0,
@@ -1093,6 +1118,7 @@ int OnInit()
    for(int i=0; i<PENDN; i++)
    { g_pendId[i]=0; g_pendPeak[i]=0; g_pendStop[i]=0; g_pendBe[i]=false; g_pendTr[i]=false; }
    for(int i=0; i<NBUK; i++) { g_buk[i]=0; g_bukSum[i]=0; }
+   g_lossNeverUp=0; g_lossWasUp=0;
 
    // Filling mode must match what the broker supports or EVERY order is rejected with
    // "unsupported filling mode". This is the commonest reason an EA silently never trades.
