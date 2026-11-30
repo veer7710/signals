@@ -289,3 +289,79 @@ to him right now and did not look that way in the 2024 data.
 
 **Consequence is a signal filter, so it is NOT implemented.** Owner's call per the
 standing rules. Number brought, decision not taken.
+
+---
+
+## 14. RETRACTION: the tight trail cannot be measured on M1 bars. My v1.40/v1.50 numbers were inflated.
+
+### 14.1 What happened
+He asked for re-entry inside a trend ("capture small profits hundreds of times"). The
+gap he described is real: `SendEntry` only fires on a flip, so once the trail banks a
+profit the EA sits flat for the rest of the move — a leg averages 9 bars and the trail
+exits in 2–3.
+
+Simulating re-entry gave absurd numbers (+£222/day on 0.01 lots). I found and fixed
+three real bugs chasing it:
+1. entering at a bar's OPEN on the strength of that bar's HIGH (look-ahead);
+2. a short's re-entry triggering on the bid against an ask-derived level, and filling a
+   full spread too favourably;
+3. gating the intrabar re-entry on `dir[i]`, which refuses exactly the re-entries that
+   happen on the bar a trend dies — information not available until that bar closes.
+
+It was still positive on a **coin flip**, so I ran the test I should have run first.
+
+### 14.2 The null that settles it
+Take the real bars, keep each one's exact `(high−open, low−open, close−open)` shape and
+its real gap, and **shuffle the order**. Identical geometry, identical volatility, zero
+trend persistence. The only honest answer is "lose the spread."
+
+| series | re-entries | pt/trade | GBP/day |
+|---|---|---|---|
+| real order | 0 | +0.067 | +6.79 |
+| real order | 3 | +0.234 | +51.40 |
+| **shuffled** | 0 | **+0.126** | **+12.38** |
+| **shuffled** | 3 | **+0.274** | **+60.87** |
+
+**The shuffled series makes more than the real one.** Everything positive I have
+reported from a tight trail is simulator artifact.
+
+### 14.3 The cause, and exactly where it starts
+A trail of 0.10 ATR is **0.12 points**. The mean M1 bar range is **1.555 points**. The
+simulator sees only open/high/low/close, so when the trail is far tighter than the bar,
+it silently assumes the best possible path inside the minute — a clean ride to the high,
+then a clean reversal. A real tick path wiggles on the way up and would hit a 0.12-point
+trail on the first wiggle.
+
+| trail | points | vs bar range | real | shuffled 1 | shuffled 2 | |
+|---|---|---|---|---|---|---|
+| 0.10 ATR | 0.12 | 0.08× | +0.067 | +0.126 | +0.140 | **artifact** |
+| 0.25 ATR | 0.29 | 0.19× | −0.040 | +0.029 | +0.040 | **artifact** |
+| 0.50 ATR | 0.59 | 0.38× | −0.111 | −0.048 | −0.037 | clean |
+| 1.00 ATR | 1.18 | 0.76× | −0.144 | −0.105 | −0.099 | clean |
+| 2.00 ATR | 2.36 | 1.52× | −0.154 | −0.132 | −0.128 | clean |
+
+**Rule for all future work: on M1 bars, do not trust any exit rule whose distance is
+under ~0.4× the mean bar range (≈0.6 pt / 0.5 ATR). It needs tick data.**
+
+And note what the clean rows say: at every honestly measurable setting the real series
+does **worse than the same bars in random order**. That is the sharpest statement of the
+Supertrend's value yet produced here.
+
+### 14.4 His live account had already told me
+48 real tickets, mean **−0.873 pt/trade** (SE 0.381), −£32.13 total.
+
+| my prediction | predicted | live | z |
+|---|---|---|---|
+| v1.40 blended | −0.054 | −0.873 | **−2.15** |
+| v1.40 at ATR≥2 | +0.426 | −0.873 | **−3.41** |
+| v1.50 blended | −0.001 | −0.873 | **−2.29** |
+| v1.50 at ATR≥2 | +0.472 | −0.873 | **−3.53** |
+
+All four reject at the 2σ level or beyond. The live account was contradicting the model
+before I found the artifact, and the handover rule says ticket data beats model output.
+I kept quoting the model. That is the failure here, and it is mine.
+
+### 14.5 What ships
+`InpReentryMax`, default **0 = OFF** — not because it measured badly but because it
+cannot be measured on bars at all. Switching it on is an experiment run on his account,
+and the panel labels it as one.

@@ -386,3 +386,56 @@ the first time in the project.
 
 ## Changes
 `InpStopAtrMult 1.5 → 2.5`, `InpBreakEvenAtr 0.10 → 0.05`. Nothing else moved.
+
+---
+
+# v1.60 — a retraction, and the re-entry you asked for
+
+## Read this before anything else
+**The numbers I gave you for v1.40 and v1.50 were inflated by a bug in my simulator, not
+in the EA.** A trail of 0.10 ATR is 0.12 points. The average M1 bar is 1.555 points wide.
+The simulator only sees open/high/low/close, so with a trail that much tighter than the
+bar it quietly assumes the best possible path inside each minute — a clean run to the
+high, then a clean reversal. Real price wiggles, and a 0.12-point trail gets hit on the
+first wiggle.
+
+How I know: I took the real bars, kept each one's exact shape, and **shuffled their
+order**. No trend can exist in shuffled data, so the only honest answer is "lose the
+spread." It printed **+£61/day** — more than the real data did. Everything positive I
+have told you from a tight trail is that artifact.
+
+**Your own account had already said so.** Your 48 tickets came in at −0.873 pt/trade.
+I predicted −0.001 to +0.472. That is 2.2 to 3.5 standard errors out — not noise. The
+live data was contradicting me and I kept quoting the model instead. My mistake.
+
+## Where the line is
+| trail | points | vs bar range | shuffled says | |
+|---|---|---|---|---|
+| 0.10 ATR | 0.12 | 0.08× | +0.126 | **can't trust** |
+| 0.25 ATR | 0.29 | 0.19× | +0.029 | **can't trust** |
+| 0.50 ATR | 0.59 | 0.38× | −0.048 | trustworthy |
+| 1.00 ATR | 1.18 | 0.76× | −0.105 | trustworthy |
+
+Anything tighter than about 0.5 ATR needs tick data to test. I don't have it.
+
+## The gap you spotted is real
+`SendEntry` only ever fires on a **flip**. So when the trail banks your 50p, the EA goes
+flat and waits for the opposite signal. A leg runs ~9 bars and the trail exits in 2–3 —
+**you are out of the market for roughly two-thirds of every trend.** That is exactly
+"we're not capturing hundreds of times," and you were right to keep pushing on it.
+
+## What v1.60 adds
+`InpReentryMax` (default **0 = off**). Set it to 2 or 3 and the EA re-arms at the price
+it was stopped out of and buys/sells back in, same direction, while the trend holds. The
+counter resets on every flip. A flip exit never arms it — that would be trading against
+a fresh signal.
+
+It ships OFF **not because it tested badly but because it cannot be tested on bar data.**
+If you turn it on, that is a live experiment, and the panel says so on the screen.
+
+## Honest position
+I can't tell you the tight trail works. I also can't tell you it doesn't — the only
+settings I can validly measure (0.5 ATR and wider) all lose, and at every one of them
+the real series does **worse than the same bars shuffled into random order**. Your
+account is now the only instrument that can answer this. So: small sample, slowly, and
+send me the journal.

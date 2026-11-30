@@ -73,8 +73,8 @@
 //|      is fitted in Signal_Compute().                               |
 //+------------------------------------------------------------------+
 #property copyright "personal"
-#property version   "1.50"
-#define EA_BUILD "LEAN v1.50"
+#property version   "1.60"
+#define EA_BUILD "LEAN v1.60"
 
 #include <Trade/Trade.mqh>
 CTrade  trade;
@@ -172,6 +172,26 @@ input double InpTrailArmAtr         = 0.15;       // ...or past this x ATR. The 
                                                   // arming the trail LATE is what loses the money.
 input double InpLockArmUSD          = 0.0;        // profit lock (arm X, give back Y): OFF. Strictly
 input double InpLockGiveUSD         = 0.0;        // worse than break-even in every test.
+input int    InpReentryMax          = 0;          // RE-ENTRY. He is right that there is a real gap:
+                                                  // SendEntry only ever fires on a FLIP, so once the
+                                                  // trail banks a profit the EA sits FLAT for the
+                                                  // rest of the move. A leg averages 9 bars and the
+                                                  // trail exits in 2-3, so we are out of the market
+                                                  // for roughly two thirds of every trend.
+                                                  // This re-arms a stop order at the price we were
+                                                  // stopped out of, in the SAME direction, while the
+                                                  // trend holds. N = how many times per leg.
+                                                  // DEFAULT 0 = OFF, and not because it measured
+                                                  // badly -- because it CANNOT BE MEASURED on M1
+                                                  // bars. Proof is in FINDINGS.md s14: on bars with
+                                                  // their order SHUFFLED, where no trend exists and
+                                                  // the only honest answer is "lose the spread",
+                                                  // this prints +0.27 pt/trade. The simulator cannot
+                                                  // see the path inside a minute, so it assumes a
+                                                  // clean ride to the high and a clean reversal.
+                                                  // Only your live account can settle it. If you
+                                                  // switch it on, that is an experiment, not a
+                                                  // backtested setting -- and I will say so.
 input double InpTargetUSD           = 0.0;        // fixed target. 0=off (measured strictly worse:
                                                   // tighter target = higher win rate = smaller
                                                   // average win, and the product gets WORSE)
@@ -289,6 +309,14 @@ double g_bukSum[NBUK];
 // protected by break-even -- there is nothing to protect. Measured: 51% of losers in this
 // volatility are in that class, so this is the honest ceiling on "cut losses faster".
 int    g_lossNeverUp = 0, g_lossWasUp = 0;
+
+//---- RE-ENTRY state. Armed only by a PROTECTIVE-STOP exit, never by a flip exit, and
+// wiped on every flip so a trend can never inherit the previous one's ladder.
+bool   g_reArmed  = false;
+double g_reLevel  = 0.0;
+int    g_reDir    = 0;
+int    g_reCount  = 0;
+int    g_reTaken  = 0;      // lifetime count, for the panel
 void Bucket(double gbp)
 {
    int b;
@@ -799,7 +827,21 @@ void ManageOpen(bool newBar)
       if(!g_pos[i].live) continue;
 
       if(!PositionSelectByTicket(g_pos[i].ticket))     // closed by broker stop, or by hand
-      { ReleaseSlot(i); continue; }
+      {
+         // This branch is ONLY reached when the broker-side protective stop fired (or the
+         // user closed by hand). A flip exit goes through DecideExit below, so it can
+         // never arm a re-entry -- that would be re-entering against a fresh signal.
+         if(InpReentryMax > 0 && g_reCount < InpReentryMax
+            && g_pos[i].stop > 0.0 && g_dir != 0
+            && g_pos[i].dir == ((g_dir == -1) ? 1 : -1))     // trend still on our side
+         {
+            g_reArmed = true; g_reLevel = g_pos[i].stop; g_reDir = g_pos[i].dir;
+            g_reCount++;
+            Log(StringFormat("re-entry %d/%d armed: %s again if price returns to %.3f",
+                g_reCount, InpReentryMax, g_reDir>0?"BUY":"SELL", g_reLevel));
+         }
+         ReleaseSlot(i); continue;
+      }
 
       int d = g_pos[i].dir;
       double px = (d>0) ? BidPx() : AskPx();
@@ -983,7 +1025,7 @@ void BookClose(ulong posId)
 }
 
 //==================== PANEL ========================================
-#define PLINES 25
+#define PLINES 27
 void Panel()
 {
    if(!InpPanel) return;
@@ -1067,6 +1109,11 @@ void Panel()
    if(g_slipN >= 20)
       L[k++] = StringFormat("  %s  <- trail pays for itself only below 0.29 pt",
                             (g_slipSum/g_slipN) < 0.29 ? "slippage OK so far" : "SLIPPAGE IS EATING IT");
+   if(InpReentryMax > 0)
+      L[k++] = StringFormat("  re-entry %s | used %d/%d this leg | %d taken in all%s",
+                            g_reArmed ? StringFormat("ARMED at %.3f", g_reLevel) : "idle",
+                            g_reCount, InpReentryMax, g_reTaken,
+                            "   (EXPERIMENT: not backtestable on bars)");
    L[k++] = StringFormat("  signals seen %d | entries refused %d%s", g_signalsSeen, g_refused,
               g_refused > 0 ? ("  last: " + g_lastRefusal) : "");
    L[k++] = StringFormat("  %s%s", g_halted ? "*** DAILY LOSS HALT ***  " : "",
@@ -1254,9 +1301,26 @@ void OnTick()
    // exits first: a flip must close the old trade before it opens the new one
    ManageOpen(newBar);
 
+   // RE-ENTRY: price has come back to the level we were stopped out of, and the trend
+   // has not flipped. Checked on every tick, not just on a new bar, because the whole
+   // point is to be back in before the move leaves without us.
+   if(g_reArmed && LiveCount() == 0 && !g_halted
+      && g_dir != 0 && g_reDir == ((g_dir == -1) ? 1 : -1))
+   {
+      double px = (g_reDir > 0) ? AskPx() : BidPx();
+      bool back = (g_reDir > 0) ? (px >= g_reLevel) : (px <= g_reLevel);
+      if(back)
+      {
+         g_reArmed = false; g_reTaken++;
+         SendEntry(g_reDir, StringFormat("re-entry %d/%d at %.3f, trend still %s",
+                   g_reCount, InpReentryMax, g_reLevel, g_reDir>0?"UP":"DOWN"));
+      }
+   }
+
    if(newBar && (g_sigBuy || g_sigSell))
    {
       g_signalsSeen++;
+      g_reArmed = false; g_reCount = 0;      // a flip wipes the ladder
       int dir = g_sigBuy ? 1 : -1;
       SendEntry(dir, StringFormat("ST flip %s on %s, line %.3f, ATR %.3f",
                                   g_sigBuy?"UP":"DOWN", EnumToString(InpTF), g_stLevel, g_atr));
