@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//|  XAUUSD_LEAN.mq5   v1.00                                         |
+//|  XAU CLEAN 1.01                                                  |
 //|                                                                  |
 //|  A deliberately small, auditable replacement for XAUUSD_QUAD      |
 //|  (19,662 lines, 715 inputs, 23 racing exits, >=49 inputs that     |
@@ -73,8 +73,8 @@
 //|      is fitted in Signal_Compute().                               |
 //+------------------------------------------------------------------+
 #property copyright "personal"
-#property version   "1.60"
-#define EA_BUILD "LEAN v1.60"
+#property version   "1.01"
+#define EA_BUILD "XAU CLEAN 1.01"
 
 #include <Trade/Trade.mqh>
 CTrade  trade;
@@ -112,6 +112,20 @@ input double InpStopAtrMult         = 2.5;        // stop distance = this x ATR(
                                                   // The $8 cap below means this does NOT widen the
                                                   // worst single trade (-6.21 GBP either way), and
                                                   // the worst LOSING RUN improves, -84.93 -> -69.12.
+input double InpStopDecayTo         = 0.0;        // YOUR IDEA: walk the stop IN over time, so a
+                                                  // trade that goes nowhere gets cut while a trade
+                                                  // that works still had room to breathe. Starts
+                                                  // at InpStopAtrMult x ATR, walks to THIS x ATR
+                                                  // over InpStopDecayBars. Only ever tightens.
+                                                  // MEASURED across 17 settings, each against the
+                                                  // shuffled-bar control: it does not help.
+                                                  //   fixed 2.5 ATR          -0.1110 pt/trade
+                                                  //   walk to 1.5 / 40 bars  -0.1117  (best walk)
+                                                  //   walk to 0.75 / 5 bars  -0.1213  (worst)
+                                                  // The best walk-in is no walk-in. Shipped because
+                                                  // you asked and it is your call; OFF by default
+                                                  // because that is what measured. 0 = off.
+input int    InpStopDecayBars       = 20;         // ...how many signal-TF bars the walk-in takes.
 input double InpStopMinUSD          = 1.00;       // floor, in dollars of gold
 input double InpStopMaxUSD          = 8.00;       // ceiling, in dollars of gold
 input double InpMoneyPerPtPerLot    = 0.0;        // account currency per 1.00 gold move per 1.00
@@ -153,7 +167,20 @@ input double InpBreakEvenCushUSD    = 0.0;        // extra dollars ABOVE break-e
                                                   // fills at ASK and exits on BID, so P/L = exit -
                                                   // fill and a stop AT the fill is already flat.
                                                   // That error booked +0.32pt that never filled.
-input double InpTrailAtrMult        = 0.10;       // chandelier trail in ATR, behind the peak.
+input double InpTrailAtrMult        = 0.50;       // chandelier trail in ATR, behind the peak.
+                                                  // WIDENED from 0.10 in 1.01, for the exact fault
+                                                  // you named: "fast to cut winners, slow to cut
+                                                  // losers". At 0.10 a winner was cut after 0.12 pt
+                                                  // of giveback while a loser was given 2.95 pt --
+                                                  // 25:1 the wrong way. At 0.50 that becomes 5:1.
+                                                  // 0.50 is also the TIGHTEST distance that can be
+                                                  // honestly simulated on M1 bars (mean bar range
+                                                  // 1.555 pt; below ~0.4x that, the simulator
+                                                  // invents profit -- see RUN_GUIDE v1.60).
+                                                  // Tighten it if you want, but understand that
+                                                  // NOTHING below 0.50 has evidence behind it, and
+                                                  // your 48 live tickets at 0.10 came in at
+                                                  // -0.873 pt/trade.
                                                   // THIS IS THE CAPTURE MECHANISM. Break-even alone
                                                   // makes you risk-free but banks nothing: 86% of
                                                   // trades then close at the break-even stop. The
@@ -166,10 +193,15 @@ input double InpTrailMinUSD         = 0.0;        // floor on the trail distance
                                                   // MEASURED cost: a 0.30 floor costs 0.046 pt per
                                                   // trade, so only raise it if you see rejections.
 input double InpTrailArmUSD         = 0.0;        // ...arms past this gain in dollars (0 = ignore)
-input double InpTrailArmAtr         = 0.15;       // ...or past this x ATR. The LARGER of the two
+input double InpTrailArmAtr         = 0.60;       // ...or past this x ATR. The LARGER of the two
                                                   // applies, so both inputs bite. MEASURED best of
-                                                  // 0.15/0.25/0.35/0.50/0.75/1.00 in both samples:
-                                                  // arming the trail LATE is what loses the money.
+                                                  // RE-MEASURED in 1.01 with the shuffled control:
+                                                  // where the arm point sits barely matters at all.
+                                                  // 0.30 ATR -0.2487 | 1.00 -0.2503 | 3.00 -0.2557.
+                                                  // "Let it flourish before trailing" was worth
+                                                  // nothing measurable. Set to just above the trail
+                                                  // distance so the trail engages once there is
+                                                  // something to protect.
 input double InpLockArmUSD          = 0.0;        // profit lock (arm X, give back Y): OFF. Strictly
 input double InpLockGiveUSD         = 0.0;        // worse than break-even in every test.
 input int    InpReentryMax          = 0;          // RE-ENTRY. He is right that there is a real gap:
@@ -192,6 +224,14 @@ input int    InpReentryMax          = 0;          // RE-ENTRY. He is right that 
                                                   // Only your live account can settle it. If you
                                                   // switch it on, that is an experiment, not a
                                                   // backtested setting -- and I will say so.
+input int    InpReentryWindowBars   = 10;         // "sometimes we re-enter too late" -- a re-entry
+                                                  // EXPIRES this many signal-TF bars after the
+                                                  // stop-out that armed it. 0 = never expires.
+input double InpReentryMinRoomAtr   = 0.75;       // "sometimes we enter when a trend dies" -- refuse
+                                                  // a re-entry unless price is still at least this
+                                                  // x ATR clear of the Supertrend line, i.e. the
+                                                  // trend has room left before it can flip.
+                                                  // 0 = off (take every re-entry).
 input double InpTargetUSD           = 0.0;        // fixed target. 0=off (measured strictly worse:
                                                   // tighter target = higher win rate = smaller
                                                   // average win, and the product gets WORSE)
@@ -312,11 +352,13 @@ int    g_lossNeverUp = 0, g_lossWasUp = 0;
 
 //---- RE-ENTRY state. Armed only by a PROTECTIVE-STOP exit, never by a flip exit, and
 // wiped on every flip so a trend can never inherit the previous one's ladder.
-bool   g_reArmed  = false;
-double g_reLevel  = 0.0;
-int    g_reDir    = 0;
-int    g_reCount  = 0;
-int    g_reTaken  = 0;      // lifetime count, for the panel
+bool     g_reArmed  = false;
+double   g_reLevel  = 0.0;
+int      g_reDir    = 0;
+int      g_reCount  = 0;
+int      g_reTaken  = 0;    // lifetime count, for the panel
+datetime g_reBar    = 0;    // signal bar the arm happened on, for the expiry window
+int      g_reExpired= 0, g_reNoRoom = 0;   // why re-entries were refused
 void Bucket(double gbp)
 {
    int b;
@@ -749,6 +791,17 @@ void RatchetStop(int i)
 
    double lim0 = (d>0) ? px - g_minStopDist : px + g_minStopDist;   // placeable boundary
 
+   // WALK-IN. Only tightens; BE and the trail below can still pull it further in.
+   if(InpStopDecayTo > 0.0 && InpStopDecayBars > 0 && g_pos[i].atr > 0.0
+      && InpStopDecayTo < InpStopAtrMult)
+   {
+      double f    = MathMin(1.0, (double)g_pos[i].barsHeld / (double)InpStopDecayBars);
+      double mult = InpStopAtrMult + (InpStopDecayTo - InpStopAtrMult) * f;
+      double dist = MathMax(MathMin(mult * g_pos[i].atr, InpStopMaxUSD), InpStopMinUSD);
+      double wd   = g_pos[i].entry - d*dist;
+      want = (d>0) ? MathMax(want, wd) : MathMin(want, wd);
+   }
+
    // TRUE BREAK-EVEN, at the FILL PRICE. A long fills at ASK and exits on BID, so
    // P/L = exit - fill and a stop sitting AT the fill is exactly flat. v1.20 added a
    // spread on top, which asked the broker for a level price had not reached.
@@ -836,7 +889,7 @@ void ManageOpen(bool newBar)
             && g_pos[i].dir == ((g_dir == -1) ? 1 : -1))     // trend still on our side
          {
             g_reArmed = true; g_reLevel = g_pos[i].stop; g_reDir = g_pos[i].dir;
-            g_reCount++;
+            g_reCount++; g_reBar = iTime(_Symbol, InpTF, 0);
             Log(StringFormat("re-entry %d/%d armed: %s again if price returns to %.3f",
                 g_reCount, InpReentryMax, g_reDir>0?"BUY":"SELL", g_reLevel));
          }
@@ -1025,7 +1078,7 @@ void BookClose(ulong posId)
 }
 
 //==================== PANEL ========================================
-#define PLINES 27
+#define PLINES 29
 void Panel()
 {
    if(!InpPanel) return;
@@ -1110,10 +1163,10 @@ void Panel()
       L[k++] = StringFormat("  %s  <- trail pays for itself only below 0.29 pt",
                             (g_slipSum/g_slipN) < 0.29 ? "slippage OK so far" : "SLIPPAGE IS EATING IT");
    if(InpReentryMax > 0)
-      L[k++] = StringFormat("  re-entry %s | used %d/%d this leg | %d taken in all%s",
+      L[k++] = StringFormat("  re-entry %s | %d/%d this leg | %d taken, %d too late, %d no room",
                             g_reArmed ? StringFormat("ARMED at %.3f", g_reLevel) : "idle",
-                            g_reCount, InpReentryMax, g_reTaken,
-                            "   (EXPERIMENT: not backtestable on bars)");
+                            g_reCount, InpReentryMax, g_reTaken, g_reExpired, g_reNoRoom);
+      L[k++] = "    (EXPERIMENT - cannot be backtested on M1 bars, see RUN_GUIDE)";
    L[k++] = StringFormat("  signals seen %d | entries refused %d%s", g_signalsSeen, g_refused,
               g_refused > 0 ? ("  last: " + g_lastRefusal) : "");
    L[k++] = StringFormat("  %s%s", g_halted ? "*** DAILY LOSS HALT ***  " : "",
@@ -1307,20 +1360,49 @@ void OnTick()
    if(g_reArmed && LiveCount() == 0 && !g_halted
       && g_dir != 0 && g_reDir == ((g_dir == -1) ? 1 : -1))
    {
-      double px = (g_reDir > 0) ? AskPx() : BidPx();
-      bool back = (g_reDir > 0) ? (px >= g_reLevel) : (px <= g_reLevel);
-      if(back)
+      // 1. TOO LATE? the chance expires, it does not sit there all session.
+      if(InpReentryWindowBars > 0 && g_reBar > 0)
       {
-         g_reArmed = false; g_reTaken++;
-         SendEntry(g_reDir, StringFormat("re-entry %d/%d at %.3f, trend still %s",
-                   g_reCount, InpReentryMax, g_reLevel, g_reDir>0?"UP":"DOWN"));
+         int age = iBarShift(_Symbol, InpTF, g_reBar, false);
+         if(age > InpReentryWindowBars)
+         {
+            g_reArmed = false; g_reExpired++;
+            Log(StringFormat("re-entry expired unused after %d bars", age));
+         }
+      }
+      // 2. TREND DYING? refuse if price is already hugging the Supertrend line.
+      if(g_reArmed)
+      {
+         double pxn  = (g_reDir > 0) ? AskPx() : BidPx();
+         double room = (g_reDir > 0) ? (pxn - g_stLevel) : (g_stLevel - pxn);
+         if(InpReentryMinRoomAtr > 0.0 && g_atr > 0.0
+            && room < InpReentryMinRoomAtr * g_atr)
+         {
+            g_reArmed = false; g_reNoRoom++;
+            Log(StringFormat("re-entry refused: only %.2f pt (%.2f x ATR) left before the "
+                             "trend flips, need %.2f", room, room/g_atr,
+                             InpReentryMinRoomAtr*g_atr));
+         }
+      }
+      if(g_reArmed)
+      {
+         double px = (g_reDir > 0) ? AskPx() : BidPx();
+         bool back = (g_reDir > 0) ? (px >= g_reLevel) : (px <= g_reLevel);
+         if(back)
+         {
+            g_reArmed = false; g_reTaken++;
+            SendEntry(g_reDir, StringFormat("re-entry %d/%d at %.3f, trend still %s with "
+                      "%.2f x ATR of room", g_reCount, InpReentryMax, g_reLevel,
+                      g_reDir>0?"UP":"DOWN",
+                      g_atr>0 ? MathAbs(px-g_stLevel)/g_atr : 0.0));
+         }
       }
    }
 
    if(newBar && (g_sigBuy || g_sigSell))
    {
       g_signalsSeen++;
-      g_reArmed = false; g_reCount = 0;      // a flip wipes the ladder
+      g_reArmed = false; g_reCount = 0; g_reBar = 0;   // a flip wipes the ladder
       int dir = g_sigBuy ? 1 : -1;
       SendEntry(dir, StringFormat("ST flip %s on %s, line %.3f, ATR %.3f",
                                   g_sigBuy?"UP":"DOWN", EnumToString(InpTF), g_stLevel, g_atr));
