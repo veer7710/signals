@@ -1,5 +1,5 @@
 //+------------------------------------------------------------------+
-//|  XAU CLEAN 1.01                                                  |
+//|  XAU CLEAN 1.02                                                  |
 //|                                                                  |
 //|  A deliberately small, auditable replacement for XAUUSD_QUAD      |
 //|  (19,662 lines, 715 inputs, 23 racing exits, >=49 inputs that     |
@@ -73,8 +73,8 @@
 //|      is fitted in Signal_Compute().                               |
 //+------------------------------------------------------------------+
 #property copyright "personal"
-#property version   "1.01"
-#define EA_BUILD "XAU CLEAN 1.01"
+#property version   "1.02"
+#define EA_BUILD "XAU CLEAN 1.02"
 
 #include <Trade/Trade.mqh>
 CTrade  trade;
@@ -100,7 +100,21 @@ input double InpMaxSpreadUSD        = 1.00;       // refuse a NEW entry above th
 input double InpMaxDailyLoss        = 10.0;       // halt new entries for the day past this. 0=off
 input bool   InpCloseAllOnHalt      = false;      // false = let open trades finish on their stop
 input double InpMarginFloorPct      = 40.0;       // keep this % of equity as free margin. 0=off
-input double InpStopAtrMult         = 2.5;        // stop distance = this x ATR(InpStAtrLen).
+input double InpStopAtrMult         = 1.5;        // stop distance = this x ATR(InpStAtrLen).
+                                                  // 1.02: set to THE RECOVERY CLIFF, not to the
+                                                  // expectancy optimum. Measured, by how far a
+                                                  // trade goes against you before it ends:
+                                                  //   0.50-0.75 ATR against -> 100% come back green
+                                                  //   0.75-1.00 ATR         -> 100%
+                                                  //   1.00-1.50 ATR         ->  99%
+                                                  //   past 1.50 ATR         ->  50%
+                                                  // So 1.5 is exactly where "it hit the stop then
+                                                  // ran" stops being the normal case. Tighter cuts
+                                                  // trades that were coming back; wider pays for
+                                                  // ones that are not. On an 80 GBP account it also
+                                                  // risks 3.25 GBP (4.1%) rather than 5.42 (6.8%)
+                                                  // at 2.5 ATR, and costs only 0.024 pt/trade of
+                                                  // expectancy. That is the balance you asked for.
                                                   // WIDENED from 1.5 in v1.50, on his ticket data.
                                                   // Counter-intuitive but measured: a trade that
                                                   // goes 1.0-1.5 ATR against you comes back to
@@ -204,7 +218,11 @@ input double InpTrailArmAtr         = 0.60;       // ...or past this x ATR. The 
                                                   // something to protect.
 input double InpLockArmUSD          = 0.0;        // profit lock (arm X, give back Y): OFF. Strictly
 input double InpLockGiveUSD         = 0.0;        // worse than break-even in every test.
-input int    InpReentryMax          = 0;          // RE-ENTRY. He is right that there is a real gap:
+input int    InpReentryMax          = 0;          // RE-ENTRY: OFF, and you were right to call it.
+                                                  // Your reason is the correct one: it adds variance
+                                                  // for an unmeasurable gain. Leave it at 0.
+                                                  // The original note follows, for the record.
+                                                  // There IS a real gap underneath it:
                                                   // SendEntry only ever fires on a FLIP, so once the
                                                   // trail banks a profit the EA sits FLAT for the
                                                   // rest of the move. A leg averages 9 bars and the

@@ -66,3 +66,80 @@ At every honestly measurable setting, the real series does **worse than the same
 random order**: −0.111 vs −0.048, −0.249 vs −0.220, −0.144 vs −0.105. And the gap
 *shrinks* the more the exit rule dominates. The exits are doing the work; the Supertrend
 direction is subtracting from it.
+
+---
+
+# 1.02 — re-entries off, stop pulled to the recovery cliff
+
+## Re-entries: OFF, and your reasoning was the right one
+`InpReentryMax = 0`. You said they add variance for an unmeasurable gain and that
+consistency matters more. That is exactly the correct call and it is the one I should
+have led with.
+
+## The stop: you were right that tighter ≠ better
+> *"a tighter stop does not necessarily make more money as a trade can hit stop and run"*
+
+Measured, by how far a trade goes against you before it finishes:
+
+| goes against you by | % that come back green |
+|---|---|
+| 0.50–0.75 ATR | **100%** |
+| 0.75–1.00 ATR | **100%** |
+| 1.00–1.50 ATR | **99%** |
+| past 1.50 ATR | **50%** |
+
+There is a genuine cliff at 1.5 ATR. Tighter than that and you are cutting trades that
+were coming back — which is exactly what you described.
+
+## The balance you asked for
+
+| stop | risk | % of £80 | recovers? | pt/trade | cost vs best |
+|---|---|---|---|---|---|
+| 0.5 ATR | £1.08 | 1.4% | 100% | −0.3217 | −0.072 |
+| 1.0 ATR | £2.17 | 2.7% | 99% | −0.2979 | −0.049 |
+| **1.5 ATR** | **£3.25** | **4.1%** | **99%** | **−0.2734** | **−0.024** |
+| 2.0 ATR | £4.33 | 5.4% | 50% | −0.2592 | −0.010 |
+| 2.5 ATR | £5.42 | 6.8% | 50% | −0.2494 | 0 |
+
+**1.5 ATR is the balance point**: still inside the 99% recovery zone, risks 4.1% of the
+account instead of 6.8%, and costs 0.024 pt/trade. Set to 1.5 in 1.02.
+
+## Your original complaint, closed out
+
+| | loser gets | winner cut after | ratio |
+|---|---|---|---|
+| what you ran all day | 7.06 pt | 0.28 pt | **25:1** |
+| 1.01 | 7.06 pt | 1.41 pt | 5:1 |
+| **1.02** | **4.24 pt** | **1.41 pt** | **3:1** |
+
+## And the execution question, answered properly
+You said the signals are fine and execution is the problem. Here is the ceiling — exit
+every single trade at its exact high, which nobody can do:
+
+| | pt/trade | £/day |
+|---|---|---|
+| **perfect exit** | **+2.955** | **+235** |
+| 75% of every peak | +2.216 | +177 |
+| 50% of every peak | +1.477 | +118 |
+| hold to the flip | −0.393 | −31 |
+| XAU CLEAN 1.02 | −0.273 | −22 |
+
+**You are right that the money is in execution.** You only need to capture **21% of each
+peak** to clear £50/day, and the headroom is enormous.
+
+The catch is the control. Same bars, direction by **coin flip**:
+
+| | signal | coin flip |
+|---|---|---|
+| perfect exit ceiling | 2.955 | **2.199** |
+| hold to flip | −0.393 | −0.401 |
+
+**A coin flip has 74% of the signal's ceiling.** That headroom is mostly just gold moving
+around inside a 9-bar window, not the Supertrend being right. The Supertrend adds
++0.755 pt of ceiling; you need +0.879 of realised improvement. So it is reachable in
+principle, but only by capturing essentially all of the signal-specific part — and no
+exit rule I can honestly measure captures any of it.
+
+That is why your live journal is now the whole experiment. Run 1.02, let it build 100+
+tickets, and send me `lean_journal_XAUUSD.s.csv`. The `capture_pct` column against that
+21% target is the single number that settles this.
